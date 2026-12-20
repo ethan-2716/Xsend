@@ -1,0 +1,26 @@
+# Gradle / Kotlin
+.gradle/
+**/build/
+local.properties
+*.iml
+.idea/
+.kotlin/
+
+# Local runtime data
+.xsend-local/
+*.log
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+
+# Signing / secrets
+*.jks
+*.keystore
+keystore.properties
+release.properties
+
+# Local release staging
+/release/
+*.zip
+*.apk

@@ -1,0 +1,93 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        shell: pwsh
+        run: |
+          $sdkmanager = (Get-Command sdkmanager -ErrorAction SilentlyContinue).Source
+          if (-not $sdkmanager) {
+            $sdkmanager = Join-Path $env:ANDROID_HOME "cmdline-tools\latest\bin\sdkmanager.bat"
+          }
+          & $sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+          if ($LASTEXITCODE -ne 0) { throw "Android SDK package installation failed" }
+
+      - name: Prepare WiX Toolset
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP "wix311.zip"
+          $dir = Join-Path $env:RUNNER_TEMP "wix311"
+          curl.exe -L --fail --retry 3 -o $zip "https://github.com/wixtoolset/wix3/releases/download/wix3112rtm/wix311-binaries.zip"
+          if ($LASTEXITCODE -ne 0) { throw "WiX download failed" }
+          Expand-Archive -LiteralPath $zip -DestinationPath $dir -Force
+          "WIX_PATH=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Restore optional Android signing key
+        shell: pwsh
+        env:
+          KEYSTORE_BASE64: ${{ secrets.XSEND_KEYSTORE_BASE64 }}
+        run: |
+          if ($env:KEYSTORE_BASE64) {
+            $path = Join-Path $PWD "android-release.jks"
+            [IO.File]::WriteAllBytes($path, [Convert]::FromBase64String($env:KEYSTORE_BASE64))
+            "XSEND_KEYSTORE_PATH=$path" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
+
+      - name: Test and build
+        shell: pwsh
+        env:
+          XSEND_KEYSTORE_PASSWORD: ${{ secrets.XSEND_KEYSTORE_PASSWORD }}
+          XSEND_KEY_ALIAS: ${{ secrets.XSEND_KEY_ALIAS }}
+          XSEND_KEY_PASSWORD: ${{ secrets.XSEND_KEY_PASSWORD }}
+        run: |
+          .\gradlew.bat --no-daemon '-Pcompose.desktop.application.downloadWix=false' :core:test :desktopApp:createDistributable :androidApp:assembleRelease
+
+      - name: Collect release artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force release | Out-Null
+          $desktop = (Resolve-Path "desktopApp\build\compose\binaries\main\app\Xsend").Path
+          Compress-Archive -Path (Join-Path $desktop "*") -DestinationPath "release\Xsend-windows-x64.zip" -Force
+          $apk = Get-ChildItem "androidApp\build\outputs\apk\release\*.apk" | Select-Object -First 1
+          if (-not $apk) { throw "Android release APK not found" }
+          Copy-Item -LiteralPath $apk.FullName -Destination "release\Xsend-android.apk" -Force
+          $lines = Get-ChildItem release -File | ForEach-Object {
+            $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          }
+          $lines | Set-Content -LiteralPath "release\SHA256SUMS.txt" -Encoding ascii
+          Get-ChildItem release | Select-Object Name, Length
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Xsend-${{ github.ref_name }}
+          path: release/*
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release/*
+          generate_release_notes: true
