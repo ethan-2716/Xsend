@@ -46,6 +46,6 @@ class PathSafetyTest {
     void nestedPathStaysUnderRoot() throws Exception {
         Path root = tempDir.resolve("receive");
         Path target = PathSafety.uniqueDestination(root, "album/2026/picture.jpg");
-        assertEquals(root.toAbsolutePath().normalize().resolve("album/2026/picture.jpg").normalize(), target);
+        assertEquals(root.toRealPath().resolve("album/2026/picture.jpg").normalize(), target.toAbsolutePath().normalize());
     }
 }
