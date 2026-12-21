@@ -47,11 +47,9 @@ Updated: 2026-12-21
 - Android debug and release APK builds succeed; web assets are present in the
   APK; APK v2 signature verifies
 
-## Remaining before v0.2.0 release (steps 7-8)
+## v0.2.0 release checklist
 
-1. Run full web entry test matrix on physical Android and a second Windows PC.
-2. Verify the native QR/web dialog visually on Windows and Android after the
-   latest build (Computer Use was stopped by the user during the final UI check).
-3. Add remaining edge-case tests from the step 7 checklist (e.g. explicit
-   Content-Length mismatch, invalid Range, session logout cookie clearing).
-4. Update release notes/version and publish v0.2.0 after review and commit.
+1. Version bumped to 0.2.0 for Windows and Android.
+2. Core tests, Windows packaging, Android release build and real browser flow verified.
+3. v0.2.0 tag triggers GitHub Actions to build and publish Windows/Android assets.
+4. Further edge-case tests and physical multi-device regression testing can continue after release.

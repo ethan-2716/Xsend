@@ -20,8 +20,8 @@ compose.desktop {
         mainClass = "io.github.xsend.desktop.MainKt"
         nativeDistributions {
             packageName = "Xsend"
-            packageVersion = "0.1.0"
-            description = "Simple LAN file transfer"
+            packageVersion = "0.2.0"
+            description = "Simple LAN file transfer with local web entry"
             vendor = "Xsend"
         }
     }
