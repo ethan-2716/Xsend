@@ -1,7 +1,10 @@
 package io.github.xsend.desktop
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +20,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,7 +41,9 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -45,6 +51,8 @@ import androidx.compose.ui.draganddrop.DragAndDropEvent
 import androidx.compose.ui.draganddrop.DragAndDropTarget
 import androidx.compose.ui.draganddrop.awtTransferable
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -56,6 +64,7 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import io.github.xsend.core.Peer
+import io.github.xsend.core.QrCode
 import io.github.xsend.core.TransferModels
 import java.awt.Dimension
 import java.awt.datatransfer.DataFlavor
@@ -162,6 +171,9 @@ private fun App(controller: DesktopController) {
     controller.senderPairingCode.value?.let { code ->
         SenderPairingDialog(code)
     }
+    if (controller.showWebDialog.value) {
+        WebEntryDialog(controller)
+    }
 }
 
 @Composable
@@ -194,6 +206,9 @@ private fun Header(controller: DesktopController) {
                 fontSize = 13.sp
             )
             Text(controller.status.value, color = Muted, fontSize = 12.sp)
+        }
+        OutlinedButton(onClick = { controller.showWebDialog.value = true }) {
+            Text("网页入口")
         }
         OutlinedButton(onClick = { controller.openReceiveFolder() }) {
             Text("打开接收目录")
@@ -502,5 +517,185 @@ private fun ErrorBanner(message: String, onDismiss: () -> Unit) {
     ) {
         Text(message, color = Bad, fontSize = 13.sp, modifier = Modifier.weight(1f))
         TextButton(onClick = onDismiss) { Text("关闭") }
+    }
+}
+
+@Composable
+private fun WebEntryDialog(controller: DesktopController) {
+    val snapshot = controller.webSnapshot.value
+    val enabled = snapshot?.isEnabled == true
+    AlertDialog(
+        onDismissRequest = { controller.showWebDialog.value = false },
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("网页入口", fontWeight = FontWeight.Bold)
+                if (enabled) Pill("运行中", Good, Color(0xFFDCFCE7)) else Pill("未开启", Muted, Color(0xFFF1F5F9))
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.width(580.dp).heightIn(max = 560.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (snapshot == null) {
+                    Text("正在读取网页入口状态…", color = Muted)
+                } else if (!enabled) {
+                    Text(
+                        "开启后，同一局域网里的电脑或手机可以直接用浏览器把文件传到本机，也可以下载本机明确分享给网页的文件。浏览器不需要安装 Xsend，也不需要互联网。",
+                        color = Ink, fontSize = 13.sp
+                    )
+                    Text(
+                        "网页入口使用 HTTPS 5443 端口和临时会话；关闭入口或退出 Xsend 后入口立即失效。",
+                        color = Muted, fontSize = 12.sp
+                    )
+                    Button(onClick = { controller.setWebEntryEnabled(true) }) { Text("启用网页入口（HTTPS ${snapshot.port}）") }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("HTTPS 端口 ${snapshot.port} · 临时 Web 会话", color = Muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                        OutlinedButton(onClick = { controller.setWebEntryEnabled(false) }) { Text("关闭入口") }
+                    }
+                    HorizontalDivider(color = Line)
+                    Text("让浏览器连接", fontWeight = FontWeight.SemiBold, color = Ink)
+                    val urls = snapshot.entryUrls
+                    if (urls.isEmpty()) {
+                        Text("入口二维码已使用或已过期。请重新生成二维码后再让浏览器连接。", color = Warn, fontSize = 13.sp)
+                    } else {
+                        var selectedIndex by remember(snapshot.entryToken) { mutableStateOf(0) }
+                        val safeIndex = selectedIndex.coerceIn(0, urls.lastIndex)
+                        val selectedUrl = urls[safeIndex]
+                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Top) {
+                            QrCodeView(selectedUrl, 176.dp)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("用手机或电脑浏览器扫描二维码，或复制下面的入口链接。", color = Muted, fontSize = 12.sp)
+                                if (urls.size > 1) {
+                                    Text("本机有多个局域网地址，请选择与浏览器同一网络的地址：", color = Muted, fontSize = 11.sp)
+                                    Column {
+                                        urls.forEachIndexed { index, url ->
+                                            TextButton(onClick = { selectedIndex = index }) {
+                                                Text(
+                                                    (if (index == safeIndex) "● " else "○ ") + url,
+                                                    fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                                    color = if (index == safeIndex) Brand else Muted
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    Text(selectedUrl, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = Brand, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedButton(onClick = { controller.copyToClipboard(selectedUrl) }) { Text("复制链接") }
+                                    OutlinedButton(onClick = { controller.regenerateWebToken() }) { Text("刷新二维码") }
+                                }
+                            }
+                        }
+                        Text(
+                            "首次打开时浏览器会提示自签 HTTPS 证书不受信任，确认继续即可。二维码 120 秒内有效，且每个二维码只能连接一个浏览器。",
+                            color = Muted, fontSize = 11.sp
+                        )
+                    }
+                    HorizontalDivider(color = Line)
+                    Text("待确认的浏览器", fontWeight = FontWeight.SemiBold, color = Ink)
+                    if (snapshot.pendingRequests.isEmpty()) {
+                        Text("暂无。浏览器扫描二维码后会在这里显示验证码。", color = Muted, fontSize = 12.sp)
+                    } else {
+                        snapshot.pendingRequests.forEach { request ->
+                            Column(
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(BrandSoft).padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text("${request.label} 请求连接", fontWeight = FontWeight.Medium, color = Ink, fontSize = 13.sp)
+                                Text(request.securityCode, color = Brand, fontSize = 28.sp, fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace, letterSpacing = 6.sp)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(onClick = { controller.resolveWebRequest(request.requestId, true) }) { Text("验证码一致，允许") }
+                                    OutlinedButton(onClick = { controller.resolveWebRequest(request.requestId, false) }) { Text("拒绝") }
+                                }
+                                Text("请与浏览器页面显示的 6 位验证码核对，只有一致时才允许。", color = Muted, fontSize = 11.sp)
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = Line)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("已连接浏览器（${snapshot.sessions.size}）", fontWeight = FontWeight.SemiBold, color = Ink, modifier = Modifier.weight(1f))
+                        if (snapshot.sessions.isNotEmpty()) TextButton(onClick = { controller.revokeAllWebSessions() }) { Text("全部断开") }
+                    }
+                    if (snapshot.sessions.isEmpty()) {
+                        Text("暂无已连接的浏览器。", color = Muted, fontSize = 12.sp)
+                    } else {
+                        snapshot.sessions.forEach { session ->
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(session.label, color = Ink, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                                TextButton(onClick = { controller.revokeWebSession(session.id) }) { Text("断开") }
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = Line)
+                    Text("分享文件给浏览器下载", fontWeight = FontWeight.SemiBold, color = Ink)
+                    Text("浏览器不能读取本机文件；只有在这里明确分享的文件才会出现在网页的下载列表中。", color = Muted, fontSize = 11.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedButton(onClick = { controller.pickWebShareFiles() }) { Text("分享文件") }
+                        OutlinedButton(onClick = { controller.pickWebShareFolder() }) { Text("分享文件夹") }
+                        if (snapshot.shares.isNotEmpty()) TextButton(onClick = { controller.clearWebShares() }) { Text("清空分享") }
+                    }
+                    if (snapshot.shares.isEmpty()) {
+                        Text("当前没有分享文件。", color = Muted, fontSize = 12.sp)
+                    } else {
+                        snapshot.shares.take(6).forEach { share ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(share.path, color = Ink, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                Text(formatBytes(share.size), color = Muted, fontSize = 11.sp)
+                            }
+                        }
+                        if (snapshot.shares.size > 6) Text("还有 ${snapshot.shares.size - 6} 个文件", color = Muted, fontSize = 11.sp)
+                    }
+                    if (snapshot.uploads.isNotEmpty()) {
+                        HorizontalDivider(color = Line)
+                        Text("网页上传到本机的进度", fontWeight = FontWeight.SemiBold, color = Ink)
+                        snapshot.uploads.take(6).forEach { upload ->
+                            val fraction = if (upload.size > 0) (upload.transferred.toFloat() / upload.size.toFloat()).coerceIn(0f, 1f) else if (upload.status == "DONE") 1f else 0f
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(upload.path, color = Ink, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                    Text("${formatBytes(upload.transferred)} / ${formatBytes(upload.size)} · ${upload.status}", color = Muted, fontSize = 11.sp)
+                                }
+                                LinearProgressIndicator(
+                                    progress = { fraction },
+                                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(99.dp)),
+                                    color = if (upload.status == "DONE") Good else Brand,
+                                    trackColor = Color(0xFFE2E8F0)
+                                )
+                            }
+                        }
+                        if (snapshot.uploads.size > 6) Text("还有 ${snapshot.uploads.size - 6} 个上传项", color = Muted, fontSize = 11.sp)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { controller.showWebDialog.value = false }) { Text("关闭") }
+        }
+    )
+}
+
+@Composable
+private fun QrCodeView(content: String, side: Dp) {
+    val matrix = remember(content) { runCatching { QrCode.matrix(content) }.getOrNull() }
+    Canvas(
+        modifier = Modifier.size(side).clip(RoundedCornerShape(12.dp)).background(Color.White)
+            .border(1.dp, Line, RoundedCornerShape(12.dp)).padding(8.dp)
+    ) {
+        if (matrix == null || matrix.isEmpty() || matrix[0].isEmpty()) return@Canvas
+        val columns = matrix[0].size
+        val rows = matrix.size
+        val cell = minOf(size.width / columns, size.height / rows)
+        val left = (size.width - cell * columns) / 2f
+        val top = (size.height - cell * rows) / 2f
+        for (y in 0 until rows) {
+            for (x in 0 until columns) {
+                if (matrix[y][x]) {
+                    drawRect(Color(0xFF0F172A), Offset(left + x * cell, top + y * cell), Size(cell + 0.35f, cell + 0.35f))
+                }
+            }
+        }
     }
 }

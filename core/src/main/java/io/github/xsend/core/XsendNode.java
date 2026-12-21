@@ -5,6 +5,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
+import io.github.xsend.core.web.WebEntryServer;
+import io.github.xsend.core.web.WebEntrySnapshot;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -19,6 +21,7 @@ public final class XsendNode implements AutoCloseable {
     private ProtocolClient client;
     private ProtocolServer server;
     private DiscoveryService discovery;
+    private WebEntryServer webEntry;
     private ScheduledExecutorService housekeeping;
     private volatile boolean running;
 
@@ -61,6 +64,12 @@ public final class XsendNode implements AutoCloseable {
                     discovery = null;
                 }
             }
+            webEntry = new WebEntryServer(identity, config.deviceName, config.receiveDir, config.webEntryPort, () -> {
+                XsendListener current = this.listener;
+                if (current != null) {
+                    try { current.onWebChanged(); } catch (RuntimeException ignored) {}
+                }
+            });
             housekeeping = Executors.newSingleThreadScheduledExecutor(r -> {
                 Thread t = new Thread(r, "xsend-housekeeping");
                 t.setDaemon(true);
@@ -83,9 +92,11 @@ public final class XsendNode implements AutoCloseable {
 
     private void stopInternal() {
         running = false;
+        if (webEntry != null) webEntry.stop();
         if (discovery != null) discovery.stop();
         if (server != null) server.stop();
         if (housekeeping != null) housekeeping.shutdownNow();
+        webEntry = null;
         discovery = null;
         server = null;
         housekeeping = null;
@@ -203,6 +214,46 @@ public final class XsendNode implements AutoCloseable {
         trustStore.remove(fingerprint);
         listener.onTrustChanged();
         notifyPeers();
+    }
+
+    public void setWebEntryEnabled(boolean enabled) throws XsendException {
+        if (webEntry == null) throw new XsendException("not_running", "Xsend node is not running");
+        if (enabled == webEntry.isRunning()) return;
+        if (enabled) webEntry.start();
+        else webEntry.stop();
+    }
+
+    public WebEntrySnapshot getWebSnapshot() {
+        if (webEntry != null) return webEntry.snapshot();
+        return new WebEntrySnapshot(false, config.webEntryPort, null, 0L,
+                java.util.Collections.emptyList(), java.util.Collections.emptyList(),
+                java.util.Collections.emptyList(), java.util.Collections.emptyList(),
+                java.util.Collections.emptyList());
+    }
+
+    public void regenerateWebEntryToken() {
+        if (webEntry != null) webEntry.regenerateEntryToken();
+    }
+
+    public boolean resolveWebSession(String requestId, boolean accepted) {
+        return webEntry != null && webEntry.resolveSession(requestId, accepted);
+    }
+
+    public boolean revokeWebSession(String sessionId) {
+        return webEntry != null && webEntry.revokeSession(sessionId);
+    }
+
+    public void revokeAllWebSessions() {
+        if (webEntry != null) webEntry.revokeAllSessions();
+    }
+
+    public void setWebShares(List<SourceFile> files) throws XsendException {
+        if (webEntry == null) throw new XsendException("not_running", "Xsend node is not running");
+        webEntry.setSharedFiles(files);
+    }
+
+    public void clearWebShares() {
+        if (webEntry != null) webEntry.clearSharedFiles();
     }
 
     public String getFingerprint() { return identity.getFingerprint(); }

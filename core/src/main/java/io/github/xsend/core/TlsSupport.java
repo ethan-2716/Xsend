@@ -15,10 +15,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
-final class TlsSupport {
+public final class TlsSupport {
     private TlsSupport() {}
 
-    static SSLContext createContext(Identity identity) throws XsendException {
+    public static SSLContext createContext(Identity identity) throws XsendException {
         try {
             char[] pass = "xsend-local".toCharArray();
             KeyStore keyStore = KeyStore.getInstance("PKCS12");
@@ -38,7 +38,7 @@ final class TlsSupport {
         }
     }
 
-    static SSLServerSocket createServerSocket(SSLContext context, int port) throws XsendException {
+    public static SSLServerSocket createServerSocket(SSLContext context, int port) throws XsendException {
         try {
             SSLServerSocket server = (SSLServerSocket) context.getServerSocketFactory().createServerSocket();
             server.setReuseAddress(true);

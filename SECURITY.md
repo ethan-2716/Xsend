@@ -25,6 +25,12 @@ Xsend v0.1 只面向同一 IPv4 子网内的设备。安全目标是：
 
 协议细节见 [docs/protocol.md](docs/protocol.md)。
 
+## 网页入口
+
+网页入口只监听用户显式开启的 HTTPS 5443，使用一次性二维码 token（120 秒有效）、主机端 6 位验证码批准和临时 `HttpOnly; Secure; SameSite=Strict` 会话 Cookie。所有写请求必须带 `X-Xsend-Web: 1` 请求头。网页会话不会写入原生可信设备列表，主机可以逐个或全部断开。详见 [docs/web-entry.md](docs/web-entry.md)。
+
+浏览器端复用原生自签身份证书，第一次访问会出现证书警告。上传仍使用原有路径安全、临时文件和原子提交规则；下载只允许主机用户明确分享的文件，并支持单段 Range 请求。
+
 ## v0.1 已知安全限制
 
 - 私钥保存在应用私有数据目录，尚未接入 Windows DPAPI 或 Android Keystore 硬件密钥

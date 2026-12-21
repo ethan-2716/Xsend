@@ -1,5 +1,7 @@
 package io.github.xsend.app
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -22,6 +24,7 @@ import io.github.xsend.core.XsendConfig
 import io.github.xsend.core.XsendException
 import io.github.xsend.core.XsendListener
 import io.github.xsend.core.XsendNode
+import io.github.xsend.core.web.WebEntrySnapshot
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -46,8 +49,11 @@ class AndroidController(context: Context) {
     val busy = mutableStateOf(false)
     val trustRevision = mutableStateOf(0)
     val selectedSummary = mutableStateOf("尚未选择文件")
+    val webSnapshot = mutableStateOf<WebEntrySnapshot?>(null)
+    val showWebDialog = mutableStateOf(false)
 
     private var multicastLock: WifiManager.MulticastLock? = null
+    private val webShareFiles = mutableListOf<SourceFile>()
     private var pendingSend: PendingSend? = null
 
     private data class PendingSend(val peerFingerprint: String, val signature: String, val transferId: String)
@@ -63,6 +69,8 @@ class AndroidController(context: Context) {
         override fun onPairingRequest(requestId: String, peer: Peer, securityCode: String) = onUi {
             pairingRequest.value = AndroidPairingUi(requestId, peer, securityCode)
         }
+
+        override fun onWebChanged() = onUi { refreshWebState() }
 
         override fun onTransferChanged(progress: TransferModels.TransferProgress) = onUi {
             val index = transfers.indexOfFirst {
@@ -102,6 +110,7 @@ class AndroidController(context: Context) {
         try {
             node.start(listener)
             acquireMulticastLock()
+            refreshWebState()
             status.value = "在线 · ${node.deviceName} · ${node.shortId}"
         } catch (e: Exception) {
             error.value = "启动失败：${e.message}"
@@ -319,6 +328,115 @@ class AndroidController(context: Context) {
                 }
             }
         }, "xsend-send").start()
+    }
+
+    fun refreshWebState() {
+        val snapshot = nodeOrNull?.webSnapshot
+        onUi { webSnapshot.value = snapshot }
+    }
+
+    fun setWebEntryEnabled(enabled: Boolean) {
+        val node = nodeOrNull ?: return
+        error.value = null
+        Thread({
+            try {
+                node.setWebEntryEnabled(enabled)
+                onUi {
+                    if (!enabled) webShareFiles.clear()
+                    refreshWebState()
+                }
+            } catch (e: Exception) {
+                onUi { error.value = friendlyError(e); refreshWebState() }
+            }
+        }, "xsend-web-toggle").start()
+    }
+
+    fun regenerateWebToken() {
+        val node = nodeOrNull ?: return
+        node.regenerateWebEntryToken()
+        refreshWebState()
+    }
+
+    fun resolveWebRequest(requestId: String, accepted: Boolean) {
+        nodeOrNull?.resolveWebSession(requestId, accepted)
+        refreshWebState()
+    }
+
+    fun revokeWebSession(sessionId: String) {
+        nodeOrNull?.revokeWebSession(sessionId)
+        refreshWebState()
+    }
+
+    fun revokeAllWebSessions() {
+        nodeOrNull?.revokeAllWebSessions()
+        refreshWebState()
+    }
+
+    fun addWebShareUris(uris: List<Uri>) {
+        val node = nodeOrNull ?: return
+        if (uris.isEmpty()) return
+        val existing = webShareFiles.map { it.relativePath }.toMutableSet()
+        error.value = null
+        Thread({
+            try {
+                val built = ArrayList<SourceFile>()
+                for (uri in uris) {
+                    val label = queryDisplayName(uri) ?: "shared-file"
+                    val path = uniquePath(existing, safeSegment(label))
+                    val size = querySize(uri) ?: countStream(uri)
+                    built.add(UriSourceFile(context, uri, path, size))
+                }
+                onUi {
+                    webShareFiles.addAll(built)
+                    try { node.setWebShares(webShareFiles.toList()) } catch (e: Exception) { error.value = friendlyError(e) }
+                    refreshWebState()
+                }
+            } catch (e: Exception) {
+                onUi { error.value = friendlyError(e) }
+            }
+        }, "xsend-web-share-scan").start()
+    }
+
+    fun addWebShareTree(treeUri: Uri) {
+        val node = nodeOrNull ?: return
+        try {
+            context.contentResolver.takePersistableUriPermission(treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (_: Exception) {}
+        val existing = webShareFiles.map { it.relativePath }.toMutableSet()
+        error.value = null
+        Thread({
+            try {
+                val root = DocumentFile.fromTreeUri(context, treeUri) ?: throw IOException("无法读取文件夹")
+                val built = ArrayList<SourceFile>()
+                val rootName = safeSegment(root.name ?: "folder")
+                walkTree(root, rootName, existing, built)
+                if (built.isEmpty()) throw IOException("文件夹中没有可分享的文件")
+                onUi {
+                    webShareFiles.addAll(built)
+                    try { node.setWebShares(webShareFiles.toList()) } catch (e: Exception) { error.value = friendlyError(e) }
+                    refreshWebState()
+                }
+            } catch (e: Exception) {
+                onUi { error.value = friendlyError(e) }
+            }
+        }, "xsend-web-share-tree").start()
+    }
+
+    fun clearWebShares() {
+        webShareFiles.clear()
+        nodeOrNull?.clearWebShares()
+        refreshWebState()
+    }
+
+    fun copyToClipboard(text: String): Boolean {
+        return try {
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("Xsend web entry", text))
+            true
+        } catch (e: Exception) {
+            error.value = "复制失败：${e.message}"
+            false
+        }
     }
 
     fun openReceived(item: ReceivedItem) {

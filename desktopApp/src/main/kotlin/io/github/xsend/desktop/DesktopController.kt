@@ -12,6 +12,9 @@ import io.github.xsend.core.XsendConfig
 import io.github.xsend.core.XsendException
 import io.github.xsend.core.XsendListener
 import io.github.xsend.core.XsendNode
+import io.github.xsend.core.web.WebEntrySnapshot
+import java.awt.Toolkit
+import java.awt.datatransfer.StringSelection
 import java.awt.Desktop
 import java.io.File
 import java.nio.file.Path
@@ -35,8 +38,11 @@ class DesktopController {
     val busy = mutableStateOf(false)
     val trustRevision = mutableStateOf(0)
     val selectedSummary = mutableStateOf("尚未选择文件")
+    val webSnapshot = mutableStateOf<WebEntrySnapshot?>(null)
+    val showWebDialog = mutableStateOf(false)
 
     private val selectedInputs = mutableListOf<Path>()
+    private val webShareFiles = mutableListOf<SourceFile>()
     private var pendingSend: PendingSend? = null
 
     private data class PendingSend(val peerFingerprint: String, val signature: String, val transferId: String)
@@ -62,6 +68,8 @@ class DesktopController {
             if (index >= 0) transfers[index] = progress else transfers.add(0, progress)
             while (transfers.size > 12) transfers.removeAt(transfers.lastIndex)
         }
+
+        override fun onWebChanged() = onUi { refreshWebState() }
     }
 
     init {
@@ -80,6 +88,7 @@ class DesktopController {
         val node = nodeOrNull ?: return
         try {
             node.start(listener)
+            refreshWebState()
             status.value = "在线 · 本机 ${node.deviceName} · ${node.shortId} · TCP ${node.transferPort}"
         } catch (e: Exception) {
             error.value = "启动失败：${e.message}"
@@ -245,6 +254,104 @@ class DesktopController {
                 }
             }
         }, "xsend-send").start()
+    }
+
+    fun refreshWebState() {
+        val snapshot = nodeOrNull?.webSnapshot
+        onUi { webSnapshot.value = snapshot }
+    }
+
+    fun setWebEntryEnabled(enabled: Boolean) {
+        val node = nodeOrNull ?: return
+        error.value = null
+        onUi { refreshWebState() }
+        Thread({
+            try {
+                node.setWebEntryEnabled(enabled)
+                onUi {
+                    if (!enabled) webShareFiles.clear()
+                    refreshWebState()
+                }
+            } catch (e: Exception) {
+                onUi { error.value = friendlyError(e); refreshWebState() }
+            }
+        }, "xsend-web-toggle").start()
+    }
+
+    fun regenerateWebToken() {
+        val node = nodeOrNull ?: return
+        node.regenerateWebEntryToken()
+        refreshWebState()
+    }
+
+    fun resolveWebRequest(requestId: String, accepted: Boolean) {
+        nodeOrNull?.resolveWebSession(requestId, accepted)
+        refreshWebState()
+    }
+
+    fun revokeWebSession(sessionId: String) {
+        nodeOrNull?.revokeWebSession(sessionId)
+        refreshWebState()
+    }
+
+    fun revokeAllWebSessions() {
+        nodeOrNull?.revokeAllWebSessions()
+        refreshWebState()
+    }
+
+    fun pickWebShareFiles() {
+        val chooser = JFileChooser().apply {
+            dialogTitle = "选择要分享给网页的文件"
+            fileSelectionMode = JFileChooser.FILES_ONLY
+            isMultiSelectionEnabled = true
+        }
+        if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) addWebShareInputs(chooser.selectedFiles.toList())
+    }
+
+    fun pickWebShareFolder() {
+        val chooser = JFileChooser().apply {
+            dialogTitle = "选择要分享给网页的文件夹"
+            fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
+            isMultiSelectionEnabled = false
+        }
+        if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) addWebShareInputs(listOf(chooser.selectedFile))
+    }
+
+    private fun addWebShareInputs(inputs: List<File>) {
+        val node = nodeOrNull ?: return
+        if (inputs.isEmpty()) return
+        val existing = webShareFiles.toList()
+        error.value = null
+        Thread({
+            try {
+                val built = LocalFiles.fromPaths(inputs.map { it.toPath() })
+                onUi {
+                    webShareFiles.clear()
+                    webShareFiles.addAll(existing)
+                    webShareFiles.addAll(built)
+                    try { node.setWebShares(webShareFiles.toList()) } catch (e: Exception) { error.value = friendlyError(e) }
+                    refreshWebState()
+                }
+            } catch (e: Exception) {
+                onUi { error.value = friendlyError(e) }
+            }
+        }, "xsend-web-share-scan").start()
+    }
+
+    fun clearWebShares() {
+        webShareFiles.clear()
+        nodeOrNull?.clearWebShares()
+        refreshWebState()
+    }
+
+    fun copyToClipboard(text: String): Boolean {
+        return try {
+            Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
+            true
+        } catch (e: Exception) {
+            error.value = "复制失败：${e.message}"
+            false
+        }
     }
 
     fun openReceiveFolder() {

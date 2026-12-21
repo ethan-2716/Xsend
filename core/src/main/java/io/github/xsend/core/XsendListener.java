@@ -7,4 +7,5 @@ public interface XsendListener {
     default void onTrustChanged() {}
     default void onPairingRequest(String requestId, Peer peer, String securityCode) {}
     default void onTransferChanged(TransferModels.TransferProgress progress) {}
+    default void onWebChanged() {}
 }

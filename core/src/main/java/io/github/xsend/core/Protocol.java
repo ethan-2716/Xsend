@@ -6,6 +6,7 @@ public final class Protocol {
     public static final int VERSION = 1;
     public static final int DISCOVERY_PORT = 49321;
     public static final int TRANSFER_PORT = 49322;
+    public static final int WEB_ENTRY_PORT = 5443;
 
     public static final int KIND_JSON = 0x01;
     public static final int KIND_DATA = 0x02;

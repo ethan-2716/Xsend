@@ -8,6 +8,7 @@ Xsend is licensed under Apache-2.0. Release artifacts include or build against t
 | Compose Multiplatform / Jetpack Compose | Apache-2.0 | Windows and Android UI |
 | AndroidX Core, Activity, Lifecycle, DocumentFile | Apache-2.0 | Android platform integration |
 | Gson | Apache-2.0 | protocol JSON |
+| ZXing Core | Apache-2.0 | QR code matrix generation |
 | Bouncy Castle (`bcprov`, `bcpkix`, `bcutil`) | Bouncy Castle License (MIT-style) | local self-signed certificate generation |
 | JUnit Jupiter | Eclipse Public License 2.0 | tests only |
 | Gradle Wrapper | Apache-2.0 | build tooling |

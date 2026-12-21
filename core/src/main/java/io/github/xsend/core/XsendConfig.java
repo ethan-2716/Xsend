@@ -9,6 +9,7 @@ public final class XsendConfig {
     public String deviceName;
     public int discoveryPort = Protocol.DISCOVERY_PORT;
     public int transferPort = Protocol.TRANSFER_PORT;
+    public int webEntryPort = Protocol.WEB_ENTRY_PORT;
     public boolean discoveryEnabled = true;
 
     public XsendConfig() {}
